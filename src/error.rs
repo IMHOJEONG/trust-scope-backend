@@ -14,6 +14,10 @@ pub enum AppError {
     ClientBuild(String),
     #[error("upstream request failed: {0}")]
     UpstreamRequest(String),
+    #[error("scanner command failed: {0}")]
+    ScannerCommand(String),
+    #[error("scanner output parsing failed: {0}")]
+    ScannerOutput(String),
     #[error("internal error: {0}")]
     Internal(String),
 }
@@ -27,7 +31,9 @@ impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let status = match self {
             Self::InvalidRequest(_) => StatusCode::BAD_REQUEST,
-            Self::UpstreamRequest(_) => StatusCode::BAD_GATEWAY,
+            Self::UpstreamRequest(_) | Self::ScannerCommand(_) | Self::ScannerOutput(_) => {
+                StatusCode::BAD_GATEWAY
+            }
             Self::ClientBuild(_) | Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
 

@@ -9,10 +9,7 @@ pub struct AppState {
 }
 
 pub fn build_router(config: &AppConfig) -> Result<Router, AppError> {
-    let scanner = SecurityScanner::new(
-        config.request_timeout_secs,
-        config.scanner_user_agent.clone(),
-    )?;
+    let scanner = SecurityScanner::new(config)?;
 
     Ok(api::router()
         .with_state(AppState { scanner })

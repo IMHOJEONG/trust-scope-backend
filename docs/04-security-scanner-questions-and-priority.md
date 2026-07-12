@@ -187,6 +187,8 @@ MVP 단계에서는 아래를 기본값으로 추천합니다.
 
 - 지금 바로 `Nuclei-first`는 아님
 - 나중에 확장 스캐너로는 유효
+- 다만 현재 저장소에는 **Nuclei Docker adapter scaffold**를 추가해두었고, 기본 backend는 계속 `internal`입니다
+- 입력 URL 검증 + 차단 정책은 Nuclei 유무와 상관없이 항상 먼저 실행됩니다
 
 ## 질문 2
 
@@ -211,6 +213,7 @@ MVP 단계에서는 아래를 기본값으로 추천합니다.
 - fixture
 - mapper 방향
 - Rust 백엔드 스캐폴드
+- 기본 Nuclei adapter scaffold
 
 현재 아직 없는 것:
 
@@ -218,6 +221,7 @@ MVP 단계에서는 아래를 기본값으로 추천합니다.
 - 안전한 입력 검증
 - 실제 헤더 분석 결과
 - 프론트와 백엔드 연결
+- Nuclei runtime 운영 검증
 
 즉 지금 가장 가치가 큰 것은:
 
@@ -241,6 +245,8 @@ MVP 단계에서는 아래를 기본값으로 추천합니다.
 - 스캐너 기능은 보안 도구이면서 동시에 공격 표면이기 때문입니다.
 - 가장 먼저 "무엇을 스캔하면 안 되는가"를 정해야 합니다.
 
+이 단계는 이미 Rust backend 내부 로직으로 먼저 구현했습니다.
+
 #### 2단계. 동기형 `POST /api/v1/scans`
 
 구현 목표:
@@ -258,20 +264,10 @@ MVP 단계에서는 아래를 기본값으로 추천합니다.
 
 #### 3단계. 헤더 규칙 엔진
 
-초기 규칙 추천:
+구현 목표:
 
-- `Access-Control-Allow-Origin`
-- `Access-Control-Allow-Credentials`
-- `Content-Security-Policy`
-- `Strict-Transport-Security`
-- `X-Frame-Options`
-- `X-Content-Type-Options`
-- `Referrer-Policy`
-
-이걸 먼저 하는 이유:
-
-- 지금 디자인 화면과 가장 잘 맞습니다.
-- 구현 난이도 대비 데모 가치가 높습니다.
+- CORS / security header 중심 분석
+- 현재 TrustScope UI에 맞는 finding shape 생성
 
 #### 4단계. 프론트 화면 연결
 
@@ -281,67 +277,15 @@ MVP 단계에서는 아래를 기본값으로 추천합니다.
 - loading / error / empty 상태 추가
 - 탭/요약/로그 영역에 실제 결과 표시
 
-이걸 먼저 하는 이유:
+#### 5단계. 선택형 Nuclei adapter 실험
 
-- 사용자 입장에서 “가짜 화면”이 “작동하는 제품”으로 바뀌는 순간이기 때문입니다.
+구현 목표:
 
-### 처음부터 하면 안 좋은 것
+- `SCANNER_BACKEND=nuclei`
+- Docker 기반 Nuclei 실행
+- JSONL 결과 정규화
 
-아래는 초반 1순위로는 추천하지 않습니다.
+이걸 나중에 두는 이유:
 
-#### 1. PDF export 먼저 만들기
-
-이유:
-
-- 핵심 스캔 흐름이 아직 없습니다.
-- 결과 데이터가 먼저 안정화되어야 합니다.
-
-#### 2. scan history 먼저 만들기
-
-이유:
-
-- 저장할 scan shape가 아직 고정되지 않았습니다.
-
-#### 3. Nuclei / ZAP 연동부터 먼저 하기
-
-이유:
-
-- 운영 복잡도가 갑자기 커집니다.
-- 지금은 자체 기본 스캐너만으로도 충분히 제품 가치 검증이 가능합니다.
-
-#### 4. 비동기 job queue부터 도입하기
-
-이유:
-
-- 초기 범위는 단일 URL, 짧은 스캔입니다.
-- 동기형으로 먼저 end-to-end를 확인하는 편이 훨씬 빠릅니다.
-
-### 추천 개발 순서
-
-현재 기준 가장 추천하는 순서는 아래입니다.
-
-1. Rust backend에서 URL 검증 정책 추가
-2. `POST /api/v1/scans`를 실제 사용 가능한 수준으로 보강
-3. 기본 CORS / Security Headers 분석 규칙 확장
-4. TrustScope 프론트와 연결
-5. loading / error / empty 상태 추가
-6. scan history 또는 job 모델 검토
-7. 그 다음에 Nuclei adapter 검토
-
-### 한 줄 결론
-
-가장 먼저 만들 기능은:
-
-- **"안전한 단일 URL 스캔 + 현재 화면 shape 반환"**
-
-입니다.
-
-이게 완성되면 그 다음 단계들이 전부 쉬워집니다.
-
-## 참고 자료
-
-아래 내용은 2026-07-12 기준 공식 문서를 참고했고, 일부 서비스 운영 판단은 그 위에 추가한 아키텍처 추론입니다.
-
-- ProjectDiscovery Nuclei Running: https://docs.projectdiscovery.io/opensource/nuclei/running
-- ProjectDiscovery Nuclei Mass Scanning: https://docs.projectdiscovery.io/opensource/nuclei/mass-scanning-cli
-
+- 운영 복잡도가 더 높기 때문입니다.
+- phase-1의 핵심인 안전한 입력 차단과 내부 scanner 흐름이 먼저 안정화되어야 합니다.

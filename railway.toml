@@ -1,0 +1,6 @@
+[build]
+builder = "DOCKERFILE"
+
+deploy.healthcheckPath = "/health"
+deploy.restartPolicyType = "ON_FAILURE"
+deploy.restartPolicyMaxRetries = 10

@@ -4,9 +4,11 @@ use reqwest::{Client, redirect::Policy};
 use tracing::instrument;
 
 use crate::{
+    config::{AppConfig, ScannerBackend},
     domain::scan::{ScanResponse, ScanTarget},
     error::AppError,
     scanner::{
+        nuclei::NucleiScanner,
         rules,
         validation::{ValidatedTarget, validate_scan_target},
     },
@@ -14,11 +16,50 @@ use crate::{
 
 #[derive(Clone)]
 pub struct SecurityScanner {
+    engine: ScannerEngine,
+}
+
+#[derive(Clone)]
+enum ScannerEngine {
+    Internal(InternalHttpScanner),
+    Nuclei(NucleiScanner),
+}
+
+#[derive(Clone)]
+struct InternalHttpScanner {
     client: Client,
 }
 
 impl SecurityScanner {
-    pub fn new(request_timeout_secs: u64, user_agent: String) -> Result<Self, AppError> {
+    pub fn new(config: &AppConfig) -> Result<Self, AppError> {
+        config.validate()?;
+
+        let engine = match config.scanner_backend {
+            ScannerBackend::Internal => ScannerEngine::Internal(InternalHttpScanner::new(
+                config.request_timeout_secs,
+                config.scanner_user_agent.clone(),
+            )?),
+            ScannerBackend::Nuclei => {
+                ScannerEngine::Nuclei(NucleiScanner::new(config.nuclei.clone()))
+            }
+        };
+
+        Ok(Self { engine })
+    }
+
+    #[instrument(skip(self))]
+    pub async fn scan(&self, raw_url: &str) -> Result<ScanResponse, AppError> {
+        let target = validate_scan_target(raw_url).await?;
+
+        match &self.engine {
+            ScannerEngine::Internal(scanner) => scanner.scan(target).await,
+            ScannerEngine::Nuclei(scanner) => scanner.scan(&target).await,
+        }
+    }
+}
+
+impl InternalHttpScanner {
+    fn new(request_timeout_secs: u64, user_agent: String) -> Result<Self, AppError> {
         let client = Client::builder()
             .user_agent(user_agent)
             .connect_timeout(Duration::from_secs(request_timeout_secs))
@@ -31,10 +72,7 @@ impl SecurityScanner {
         Ok(Self { client })
     }
 
-    #[instrument(skip(self))]
-    pub async fn scan(&self, raw_url: &str) -> Result<ScanResponse, AppError> {
-        let target = validate_scan_target(raw_url).await?;
-
+    async fn scan(&self, target: ValidatedTarget) -> Result<ScanResponse, AppError> {
         let response = self
             .client
             .get(target.url.clone())

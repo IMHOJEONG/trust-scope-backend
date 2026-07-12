@@ -47,7 +47,7 @@ pub struct ScanMetric {
     pub tone: MetricTone,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Clone)]
 #[serde(rename_all = "lowercase")]
 pub enum FindingTone {
     Critical,
@@ -55,7 +55,7 @@ pub enum FindingTone {
     Neutral,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanFinding {
     pub id: String,
@@ -66,15 +66,16 @@ pub struct ScanFinding {
     pub flagged: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Clone)]
 #[serde(rename_all = "lowercase")]
 pub enum AuditSeverity {
     Critical,
+    High,
     Warning,
     Info,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct AuditLogEntry {
     pub id: String,
