@@ -10,6 +10,14 @@ pub struct AppConfig {
     pub scanner_user_agent: String,
     pub scanner_backend: ScannerBackend,
     pub nuclei: NucleiConfig,
+    pub access_policy: AccessPolicy,
+}
+
+#[derive(Debug, Clone)]
+pub struct AccessPolicy {
+    pub api_auth_enabled: bool,
+    pub api_token: Option<String>,
+    pub allowed_origins: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +55,7 @@ impl AppConfig {
             )
             .unwrap_or(ScannerBackend::Internal),
             nuclei: NucleiConfig::from_env(),
+            access_policy: AccessPolicy::from_env(),
         }
     }
 
@@ -58,6 +67,31 @@ impl AppConfig {
         if self.scanner_backend == ScannerBackend::Nuclei && !self.nuclei.enabled {
             return Err(AppError::InvalidRequest(
                 "SCANNER_BACKEND is set to nuclei, but NUCLEI_ENABLED is false".to_string(),
+            ));
+        }
+
+        self.access_policy.validate()?;
+
+        Ok(())
+    }
+}
+
+impl AccessPolicy {
+    pub fn from_env() -> Self {
+        Self {
+            api_auth_enabled: parse_env_bool("API_AUTH_ENABLED", false),
+            api_token: env::var("SCANNER_API_TOKEN")
+                .ok()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty()),
+            allowed_origins: parse_csv_env("ALLOWED_ORIGINS", &[]),
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), AppError> {
+        if self.api_auth_enabled && self.api_token.is_none() {
+            return Err(AppError::InvalidRequest(
+                "API_AUTH_ENABLED is true, but SCANNER_API_TOKEN is missing".to_string(),
             ));
         }
 
@@ -150,7 +184,7 @@ fn parse_csv_env(key: &str, default: &[&str]) -> Vec<String> {
 fn parse_csv_values(value: &str) -> Vec<String> {
     value
         .split(',')
-        .map(|segment| segment.trim().to_ascii_lowercase())
+        .map(|segment| segment.trim().to_string())
         .filter(|segment| !segment.is_empty())
         .collect()
 }
@@ -161,7 +195,7 @@ fn parse_u16(value: &str) -> Option<u16> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ScannerBackend, parse_csv_values, resolve_port};
+    use super::{AccessPolicy, ScannerBackend, parse_csv_values, resolve_port};
 
     #[test]
     fn parses_known_scanner_backends() {
@@ -182,7 +216,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_csv_values_for_severity_lists() {
+    fn parses_csv_values_for_lists() {
         assert_eq!(
             parse_csv_values("critical, high,medium"),
             vec!["critical", "high", "medium"]
@@ -194,5 +228,28 @@ mod tests {
         assert_eq!(resolve_port(Some("8080"), Some("4001"), 3000), 8080);
         assert_eq!(resolve_port(None, Some("4001"), 3000), 4001);
         assert_eq!(resolve_port(None, None, 3000), 3000);
+    }
+
+    #[test]
+    fn access_policy_requires_token_when_enabled() {
+        let policy = AccessPolicy {
+            api_auth_enabled: true,
+            api_token: None,
+            allowed_origins: vec![],
+        };
+
+        let error = policy.validate().unwrap_err();
+        assert!(error.to_string().contains("SCANNER_API_TOKEN"));
+    }
+
+    #[test]
+    fn access_policy_allows_enabled_auth_with_token() {
+        let policy = AccessPolicy {
+            api_auth_enabled: true,
+            api_token: Some("secret-token".to_string()),
+            allowed_origins: vec!["https://app.example.com".to_string()],
+        };
+
+        assert!(policy.validate().is_ok());
     }
 }

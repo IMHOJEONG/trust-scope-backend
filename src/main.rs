@@ -4,6 +4,7 @@ mod config;
 mod domain;
 mod error;
 mod scanner;
+mod security;
 
 use std::error::Error;
 
