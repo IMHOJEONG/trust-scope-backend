@@ -5,7 +5,7 @@
 
 ## 문서 목적
 
-이 문서는 `services/trust-scope-scanner`에 만든 Rust 백엔드 스캐폴드를 초보자 기준으로 설명합니다.
+이 문서는 `trust-scope-backend`에 만든 Rust 백엔드 스캐폴드를 초보자 기준으로 설명합니다.
 
 단순히 "파일을 만들었다" 수준이 아니라, 아래 질문에 답하는 문서로 작성합니다.
 
@@ -19,7 +19,7 @@
 
 생성 경로:
 
-- `services/trust-scope-scanner`
+- `/Users/coder/Desktop/project/trust-scope-backend`
 
 핵심 파일:
 
@@ -49,6 +49,14 @@
 ### 3. 기본 스캔 API
 
 - `POST /api/v1/scans`
+
+### 4. 입력 URL 검증 + 차단 정책
+
+- `http`, `https`만 허용
+- URL 내장 계정 정보 차단
+- `localhost` 계열 차단
+- private / loopback / link-local / metadata IP 차단
+- redirect follow 비활성화
 
 요청 예시:
 
@@ -166,17 +174,50 @@ src/
 역할:
 
 - 실제 스캔 로직
+- 입력 URL 검증
 - 재사용 가능한 보안 규칙
 
 현재 포함:
 
 - `service.rs`
 - `rules.rs`
+- `validation.rs`
 
 왜 분리했는가:
 
 - 스캔 동작 자체는 HTTP route와 별개 관심사입니다.
-- 나중에 CLI, queue worker, background job에서도 같은 스캔 로직을 재사용할 수 있습니다.
+- 입력 검증도 route가 아니라 scanner 계층에서 관리하는 편이 재사용성이 좋습니다.
+- 나중에 CLI, queue worker, background job에서도 같은 로직을 재사용할 수 있습니다.
+
+## 왜 `validation.rs`를 따로 뺐는가
+
+이 부분은 이번 단계에서 특히 중요합니다.
+
+역할:
+
+- URL parse
+- 허용 scheme 검증
+- hostname 차단
+- DNS 조회
+- 내부망/metadata IP 차단
+
+왜 `service.rs` 안에 넣지 않았는가:
+
+- 스캔 요청 보내기 전 안전장치와
+- 실제 HTTP 스캔 실행은 관심사가 다르기 때문입니다.
+
+즉:
+
+- `validation.rs`는 "스캔해도 되는 대상인지 판단"
+- `service.rs`는 "승인된 대상에 요청 보내기"
+
+를 담당합니다.
+
+이렇게 나누면:
+
+- 테스트가 쉬워지고
+- 규칙 수정이 쉬워지고
+- 나중에 다른 엔드포인트나 worker에서도 그대로 재사용할 수 있습니다.
 
 ## 왜 이 라이브러리를 사용했는가
 
@@ -220,6 +261,7 @@ src/
 용도:
 
 - 대상 URL에 HTTP 요청
+- redirect 정책 제어
 
 선택 이유:
 
@@ -230,6 +272,11 @@ src/
 
 - 시스템 OpenSSL 의존성을 줄일 수 있습니다.
 - 보안 스캐너 성격상 TLS 제어를 비교적 예측 가능하게 가져가기 좋습니다.
+
+왜 `redirect(Policy::none())`를 썼는가:
+
+- 초반 MVP에서는 redirect가 다른 내부 타깃으로 튈 가능성을 줄이는 편이 안전합니다.
+- 먼저 정책을 보수적으로 가져가고, 나중에 허용 범위를 넓히는 것이 좋습니다.
 
 ## 4. `serde`
 
@@ -295,36 +342,45 @@ src/
 1. `src/api/scans.rs`
 2. `AppState`에서 `SecurityScanner` 꺼냄
 3. `src/scanner/service.rs`의 `scan()` 호출
-4. URL 검증
-5. DNS 조회로 IP 확인
-6. `reqwest`로 실제 URL 요청
-7. 응답 헤더를 `src/scanner/rules.rs`에 전달
-8. findings / metrics / audit entries 생성
-9. `domain/scan.rs`의 `ScanResponse`로 JSON 응답 반환
+4. `src/scanner/validation.rs`에서 URL 검증
+5. DNS 조회로 target IP 확인
+6. private/local/meta address 차단 검사
+7. `reqwest`로 실제 URL 요청
+8. 응답 헤더를 `src/scanner/rules.rs`에 전달
+9. findings / metrics / audit entries 생성
+10. `domain/scan.rs`의 `ScanResponse`로 JSON 응답 반환
 
 이 흐름을 보면 중요한 원칙이 하나 있습니다.
 
 - API는 "요청을 받는 곳"
-- scanner는 "일을 하는 곳"
+- validation은 "스캔해도 되는지 판단하는 곳"
+- scanner는 "실제 요청을 보내는 곳"
 - domain은 "데이터 모양을 정의하는 곳"
 
 ## 코드 재사용은 어디서 일어나는가
 
 이번 구조에서 재사용 포인트는 `scanner/`입니다.
 
-### `scanner/service.rs`
+### `scanner/validation.rs`
 
 재사용 가능 이유:
 
 - HTTP route에 묶이지 않음
-- 입력 URL만 주면 결과를 돌려주는 서비스 역할
+- URL 검증 정책을 한곳에서 유지 가능
 
 나중에 재사용 가능한 곳:
 
 - API handler
 - background job worker
 - CLI 도구
-- 테스트
+- admin scan tool
+
+### `scanner/service.rs`
+
+재사용 가능 이유:
+
+- 입력 URL만 주면 결과를 돌려주는 서비스 역할
+- route에 직접 묶이지 않음
 
 ### `scanner/rules.rs`
 
@@ -332,62 +388,11 @@ src/
 
 - "헤더를 받아서 판정"하는 순수 규칙 모음에 가깝기 때문
 
-나중에 재사용 가능한 곳:
-
-- 동기 스캔
-- 비동기 job
-- fixture 기반 테스트
-- 다른 출력 포맷 생성기
-
 즉, 재사용 전략은 이렇게 잡았습니다.
 
+- 입력 차단 정책은 `validation.rs`
 - 네트워크 I/O는 `service.rs`
 - 보안 판단 규칙은 `rules.rs`
-
-이렇게 나누면 나중에 유지보수가 훨씬 편해집니다.
-
-## 프론트와의 연결 관점
-
-현재 프론트는 아래 shape를 기대하고 있습니다.
-
-- `address`
-- `target`
-- `tabs`
-- `activeTab`
-- `metrics`
-- `findings`
-- `rawHeaders`
-- `auditEntries`
-
-이번 Rust 스캐폴드도 이 shape를 최대한 비슷하게 맞췄습니다.
-
-이유는 간단합니다.
-
-- 프론트 mapper를 크게 바꾸지 않아도 되고
-- UI와 백엔드 연결 실험이 빨라지기 때문입니다.
-
-## 왜 처음부터 모든 걸 넣지 않았는가
-
-초보자일수록 "기능을 한 번에 크게 넣는 것"보다 "흐름이 보이는 최소 구조"가 중요합니다.
-
-그래서 이번 스캐폴드는 일부러 아래 범위까지만 넣었습니다.
-
-- health check
-- 단일 scan endpoint
-- 기본 URL 검증
-- 기본 헤더 분석
-- 응답 정규화
-
-아직 안 넣은 것:
-
-- DB
-- queue
-- background job
-- PDF report
-- full TLS certificate parser
-- OWASP ZAP / Nuclei adapter
-
-이렇게 해야 처음 실행과 디버깅이 쉬워집니다.
 
 ## Rust 백엔드 구축 시 알아야 할 핵심 사항
 
@@ -402,8 +407,6 @@ Rust 입문자는 보통 소유권 문법에만 집중하게 됩니다.
 - 어디서 데이터 shape를 정의하는가
 - 어디서 에러를 HTTP로 바꾸는가
 
-이번 구조는 그 경계를 먼저 보여주기 위해 이렇게 나뉘어 있습니다.
-
 ## 2. 비동기 서버는 timeout이 기본
 
 네트워크 스캔은 외부 서비스에 의존합니다.
@@ -415,8 +418,6 @@ Rust 입문자는 보통 소유권 문법에만 집중하게 됩니다.
 - retry 정책
 - concurrency limit
 
-이번 스캐폴드는 최소한의 timeout만 넣었습니다.
-
 ## 3. 입력 검증은 초기에 넣는 것이 좋다
 
 스캐너는 특히 사용자 입력 URL을 그대로 받습니다.
@@ -424,13 +425,12 @@ Rust 입문자는 보통 소유권 문법에만 집중하게 됩니다.
 그래서 최소한 초기에 넣어야 할 것:
 
 - scheme 제한
-- localhost/internal IP 차단 여부
-- private network 접근 정책
+- localhost/internal IP 차단
+- metadata endpoint 차단
 - redirect 허용 정책
+- URL 내장 credential 차단
 
-현재는 `http`와 `https`만 허용합니다.
-
-운영 환경에서는 SSRF 방어 정책을 더 강하게 추가해야 합니다.
+이번 단계에서 이 부분을 실제 코드로 먼저 구현했습니다.
 
 ## 4. 스캔 엔진과 UI 서버는 결국 분리되는 경우가 많다
 
@@ -443,29 +443,13 @@ Rust 입문자는 보통 소유권 문법에만 집중하게 됩니다.
 - 작업 취소/재시도 필요
 - 로그와 결과 저장 필요
 
-그래서 지금부터도 scanner 로직을 route와 분리해두는 게 좋습니다.
-
-## 5. 보안 도구 raw 결과를 그대로 프론트에 던지지 않기
-
-이건 매우 중요합니다.
-
-백엔드는:
-
-- raw scan result 수집
-- 내부 규칙으로 정규화
-- 프론트용 shape로 변환
-
-을 담당해야 합니다.
-
-그래야 프론트가 도구 종속적으로 망가지지 않습니다.
-
 ## 앞으로 추천하는 다음 단계
 
 ### 1단계
 
-- `cargo run`으로 서비스 실행
-- `GET /health` 확인
-- `POST /api/v1/scans` 호출
+- 현재 구현한 validation 정책 검토
+- blocked range allowlist/denylist 확정
+- 테스트 케이스 추가
 
 ### 2단계
 
@@ -474,14 +458,12 @@ Rust 입문자는 보통 소유권 문법에만 집중하게 됩니다.
 
 ### 3단계
 
-- SSRF 방어 정책 추가
-- private IP 차단
-- redirect 제어
-- 허용 도메인 정책 검토
+- redirect 정책 세분화
+- TLS certificate 정보 수집 확장
+- private domain 정책 보강
 
 ### 4단계
 
-- TLS certificate 정보 수집 확장
 - async job 모델 도입
 - scan history 저장
 

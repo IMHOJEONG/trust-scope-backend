@@ -1,0 +1,109 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Rust: Run scanner server",
+      "type": "lldb",
+      "request": "launch",
+      "cargo": {
+        "args": [
+          "run",
+          "--manifest-path",
+          "${workspaceFolder}/Cargo.toml"
+        ],
+        "filter": {
+          "name": "trust-scope-scanner",
+          "kind": "bin"
+        }
+      },
+      "cwd": "${workspaceFolder}",
+      "sourceLanguages": [
+        "rust"
+      ]
+    },
+    {
+      "name": "Rust: Debug all tests",
+      "type": "lldb",
+      "request": "launch",
+      "cargo": {
+        "args": [
+          "test",
+          "--no-run",
+          "--manifest-path",
+          "${workspaceFolder}/Cargo.toml"
+        ],
+        "filter": {
+          "name": "trust-scope-scanner",
+          "kind": "bin"
+        }
+      },
+      "args": [
+        "--nocapture"
+      ],
+      "cwd": "${workspaceFolder}",
+      "sourceLanguages": [
+        "rust"
+      ]
+    },
+    {
+      "name": "Rust: Debug current test target",
+      "type": "lldb",
+      "request": "launch",
+      "cargo": {
+        "args": [
+          "test",
+          "--no-run",
+          "--manifest-path",
+          "${workspaceFolder}/Cargo.toml"
+        ],
+        "filter": {
+          "name": "trust-scope-scanner",
+          "kind": "bin"
+        }
+      },
+      "args": [
+        "${input:testName}",
+        "--exact",
+        "--nocapture"
+      ],
+      "cwd": "${workspaceFolder}",
+      "sourceLanguages": [
+        "rust"
+      ]
+    },
+    {
+      "name": "Rust: Debug scanner validation tests",
+      "type": "lldb",
+      "request": "launch",
+      "cargo": {
+        "args": [
+          "test",
+          "--no-run",
+          "--manifest-path",
+          "${workspaceFolder}/Cargo.toml",
+          "scanner::validation::tests"
+        ],
+        "filter": {
+          "name": "trust-scope-scanner",
+          "kind": "bin"
+        }
+      },
+      "args": [
+        "scanner::validation::tests",
+        "--nocapture"
+      ],
+      "cwd": "${workspaceFolder}",
+      "sourceLanguages": [
+        "rust"
+      ]
+    }
+  ],
+  "inputs": [
+    {
+      "id": "testName",
+      "type": "promptString",
+      "description": "Exact Rust test name to debug",
+      "default": "scanner::validation::tests::rejects_non_http_schemes"
+    }
+  ]
+}

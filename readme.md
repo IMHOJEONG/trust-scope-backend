@@ -37,13 +37,27 @@ curl -X POST http://127.0.0.1:4001/api/v1/scans \
   -d '{"url":"https://example.com"}'
 ```
 
+## Current safety rules
+
+The scanner now blocks a first set of risky targets before sending any upstream request.
+
+Blocked by default:
+
+- `localhost` and `.localhost`
+- embedded credentials in URLs
+- private IPv4 ranges
+- loopback and link-local ranges
+- cloud metadata style addresses such as `169.254.169.254`
+- unique-local and link-local IPv6 ranges
+- redirect following is disabled for the MVP
+
 ## Folder map
 
 ```txt
 src/
   api/         HTTP handlers and route wiring
   domain/      request/response types used by the API
-  scanner/     scanning logic and reusable security rules
+  scanner/     scanning logic, validation, and reusable security rules
   app.rs       app router and shared state
   config.rs    environment-based configuration
   error.rs     shared application error type
@@ -54,6 +68,7 @@ src/
 
 - exposes `GET /health`
 - exposes `POST /api/v1/scans`
+- validates input URL and blocks risky local/internal targets
 - fetches a target URL with `reqwest`
 - analyzes a small set of CORS and security header rules
 - normalizes the result into a frontend-friendly JSON shape
