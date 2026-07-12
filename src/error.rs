@@ -10,6 +10,8 @@ use thiserror::Error;
 pub enum AppError {
     #[error("unauthorized: {0}")]
     Unauthorized(String),
+    #[error("too many requests: {0}")]
+    TooManyRequests(String),
     #[error("invalid request: {0}")]
     InvalidRequest(String),
     #[error("http client setup failed: {0}")]
@@ -33,6 +35,7 @@ impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let status = match self {
             Self::Unauthorized(_) => StatusCode::UNAUTHORIZED,
+            Self::TooManyRequests(_) => StatusCode::TOO_MANY_REQUESTS,
             Self::InvalidRequest(_) => StatusCode::BAD_REQUEST,
             Self::UpstreamRequest(_) | Self::ScannerCommand(_) | Self::ScannerOutput(_) => {
                 StatusCode::BAD_GATEWAY

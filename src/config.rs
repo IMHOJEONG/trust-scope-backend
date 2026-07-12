@@ -18,6 +18,15 @@ pub struct AccessPolicy {
     pub api_auth_enabled: bool,
     pub api_token: Option<String>,
     pub allowed_origins: Vec<String>,
+    pub rate_limit: RateLimitPolicy,
+}
+
+#[derive(Debug, Clone)]
+pub struct RateLimitPolicy {
+    pub enabled: bool,
+    pub max_requests: u32,
+    pub window_secs: u64,
+    pub trust_proxy_headers: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,6 +94,7 @@ impl AccessPolicy {
                 .map(|value| value.trim().to_string())
                 .filter(|value| !value.is_empty()),
             allowed_origins: parse_csv_env("ALLOWED_ORIGINS", &[]),
+            rate_limit: RateLimitPolicy::from_env(),
         }
     }
 
@@ -92,6 +102,37 @@ impl AccessPolicy {
         if self.api_auth_enabled && self.api_token.is_none() {
             return Err(AppError::InvalidRequest(
                 "API_AUTH_ENABLED is true, but SCANNER_API_TOKEN is missing".to_string(),
+            ));
+        }
+
+        self.rate_limit.validate()?;
+
+        Ok(())
+    }
+}
+
+impl RateLimitPolicy {
+    pub fn from_env() -> Self {
+        Self {
+            enabled: parse_env_bool("RATE_LIMIT_ENABLED", true),
+            max_requests: parse_env_u32("RATE_LIMIT_REQUESTS", 10),
+            window_secs: parse_env_u64("RATE_LIMIT_WINDOW_SECS", 60),
+            trust_proxy_headers: parse_env_bool("RATE_LIMIT_TRUST_PROXY_HEADERS", true),
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), AppError> {
+        if self.enabled && self.max_requests == 0 {
+            return Err(AppError::InvalidRequest(
+                "RATE_LIMIT_REQUESTS must be greater than 0 when rate limiting is enabled"
+                    .to_string(),
+            ));
+        }
+
+        if self.enabled && self.window_secs == 0 {
+            return Err(AppError::InvalidRequest(
+                "RATE_LIMIT_WINDOW_SECS must be greater than 0 when rate limiting is enabled"
+                    .to_string(),
             ));
         }
 
@@ -195,7 +236,7 @@ fn parse_u16(value: &str) -> Option<u16> {
 
 #[cfg(test)]
 mod tests {
-    use super::{AccessPolicy, ScannerBackend, parse_csv_values, resolve_port};
+    use super::{AccessPolicy, RateLimitPolicy, ScannerBackend, parse_csv_values, resolve_port};
 
     #[test]
     fn parses_known_scanner_backends() {
@@ -236,6 +277,12 @@ mod tests {
             api_auth_enabled: true,
             api_token: None,
             allowed_origins: vec![],
+            rate_limit: RateLimitPolicy {
+                enabled: true,
+                max_requests: 10,
+                window_secs: 60,
+                trust_proxy_headers: true,
+            },
         };
 
         let error = policy.validate().unwrap_err();
@@ -248,8 +295,27 @@ mod tests {
             api_auth_enabled: true,
             api_token: Some("secret-token".to_string()),
             allowed_origins: vec!["https://app.example.com".to_string()],
+            rate_limit: RateLimitPolicy {
+                enabled: true,
+                max_requests: 10,
+                window_secs: 60,
+                trust_proxy_headers: true,
+            },
         };
 
         assert!(policy.validate().is_ok());
+    }
+
+    #[test]
+    fn rate_limit_policy_rejects_zero_values() {
+        let policy = RateLimitPolicy {
+            enabled: true,
+            max_requests: 0,
+            window_secs: 0,
+            trust_proxy_headers: true,
+        };
+
+        let error = policy.validate().unwrap_err();
+        assert!(error.to_string().contains("RATE_LIMIT_REQUESTS"));
     }
 }

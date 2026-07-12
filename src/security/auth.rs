@@ -1,37 +1,6 @@
-use axum::{
-    body::Body,
-    extract::State,
-    http::{Request, header::AUTHORIZATION},
-    middleware::Next,
-    response::Response,
-};
+use crate::error::AppError;
 
-use crate::{config::AccessPolicy, error::AppError};
-
-pub async fn require_bearer_auth(
-    State(access_policy): State<AccessPolicy>,
-    request: Request<Body>,
-    next: Next,
-) -> Result<Response, AppError> {
-    if !access_policy.api_auth_enabled {
-        return Ok(next.run(request).await);
-    }
-
-    let authorization = request
-        .headers()
-        .get(AUTHORIZATION)
-        .and_then(|value| value.to_str().ok());
-
-    authorize_header(
-        access_policy.api_token.as_deref(),
-        access_policy.api_auth_enabled,
-        authorization,
-    )?;
-
-    Ok(next.run(request).await)
-}
-
-fn authorize_header(
+pub(crate) fn authorize_header(
     expected_token: Option<&str>,
     auth_enabled: bool,
     authorization: Option<&str>,

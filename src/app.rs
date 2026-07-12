@@ -14,13 +14,14 @@ use crate::{
     config::{AccessPolicy, AppConfig},
     error::AppError,
     scanner::service::SecurityScanner,
-    security::auth::require_bearer_auth,
+    security::{access::require_protected_access, rate_limit::RequestRateLimiter},
 };
 
 #[derive(Clone)]
 pub struct AppState {
     pub scanner: SecurityScanner,
     pub access_policy: AccessPolicy,
+    pub request_rate_limiter: RequestRateLimiter,
 }
 
 pub fn build_router(config: &AppConfig) -> Result<Router, AppError> {
@@ -30,11 +31,12 @@ pub fn build_router(config: &AppConfig) -> Result<Router, AppError> {
     let state = AppState {
         scanner,
         access_policy: config.access_policy.clone(),
+        request_rate_limiter: RequestRateLimiter::default(),
     };
 
     let protected_router = api::protected_router().route_layer(middleware::from_fn_with_state(
-        state.access_policy.clone(),
-        require_bearer_auth,
+        state.clone(),
+        require_protected_access,
     ));
 
     Ok(api::public_router()
@@ -106,7 +108,16 @@ fn validate_origin(origin: &str) -> Result<HeaderValue, AppError> {
 #[cfg(test)]
 mod tests {
     use super::{build_cors_layer, validate_origin};
-    use crate::config::AccessPolicy;
+    use crate::config::{AccessPolicy, RateLimitPolicy};
+
+    fn sample_rate_limit() -> RateLimitPolicy {
+        RateLimitPolicy {
+            enabled: true,
+            max_requests: 10,
+            window_secs: 60,
+            trust_proxy_headers: true,
+        }
+    }
 
     #[test]
     fn builds_cors_layer_with_empty_origin_list() {
@@ -114,6 +125,7 @@ mod tests {
             api_auth_enabled: false,
             api_token: None,
             allowed_origins: vec![],
+            rate_limit: sample_rate_limit(),
         };
 
         let layer = build_cors_layer(&policy);
@@ -126,6 +138,7 @@ mod tests {
             api_auth_enabled: false,
             api_token: None,
             allowed_origins: vec!["not a valid origin".to_string()],
+            rate_limit: sample_rate_limit(),
         };
 
         let error = build_cors_layer(&policy).unwrap_err();

@@ -45,6 +45,7 @@ Current deploy recommendation:
 - keep `/health` public
 - protect `/api/v1/scans` with bearer token auth
 - restrict browser origins with `ALLOWED_ORIGINS`
+- enable per-client rate limiting for scan requests
 
 Important env values:
 
@@ -52,6 +53,9 @@ Important env values:
 API_AUTH_ENABLED=true
 SCANNER_API_TOKEN=replace-with-a-long-random-token
 ALLOWED_ORIGINS=https://your-frontend-domain.com
+RATE_LIMIT_ENABLED=true
+RATE_LIMIT_REQUESTS=10
+RATE_LIMIT_WINDOW_SECS=60
 ```
 
 ## Scanner backends
@@ -120,7 +124,7 @@ src/
   api/         HTTP handlers and route wiring
   domain/      request/response types used by the API
   scanner/     scanning logic, validation, reusable security rules, scanner adapters
-  security/    auth middleware and request access control
+  security/    auth middleware and rate limiting
   app.rs       app router and shared state
   config.rs    environment-based configuration
   error.rs     shared application error type
@@ -134,6 +138,7 @@ src/
 - validates input URL and blocks risky local/internal targets
 - supports bearer token auth for API access
 - supports origin allowlisting for browser clients
+- supports per-client rate limiting for scan requests
 - supports `internal` and `nuclei` scanner backends
 - fetches a target URL with `reqwest` or runs Nuclei via Docker
 - normalizes the result into a frontend-friendly JSON shape
@@ -142,6 +147,7 @@ src/
 
 - per-user auth
 - role-based access control
+- request body size limiting
 - async job queue
 - PDF generation
 - persistent scan history

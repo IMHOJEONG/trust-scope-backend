@@ -10,7 +10,7 @@
 현재 기준 권장 배포 방식:
 
 - `internal` backend로 먼저 배포
-- `Bearer token + origin allowlist` 정책을 켠 상태로 배포
+- `Bearer token + origin allowlist + rate limiting` 정책을 켠 상태로 배포
 - `nuclei` backend는 나중에 별도 runtime 전략을 검토
 
 ## 왜 `internal` backend로 먼저 배포하는가
@@ -35,33 +35,9 @@
 - `.dockerignore`
 - `railway.toml`
 
-## 파일 설명
-
-### `Dockerfile`
-
-역할:
-
-- Rust 바이너리를 multi-stage build로 생성
-- runtime 이미지는 가볍게 유지
-- Railway가 바로 빌드 가능하게 함
-
-### `.dockerignore`
-
-역할:
-
-- Docker build context를 줄임
-
-### `railway.toml`
-
-역할:
-
-- Railway가 Dockerfile 기반으로 빌드하도록 힌트 제공
-- healthcheck path 설정
-- restart policy 기본값 정의
-
 ## 배포 전에 꼭 넣을 접근 정책
 
-현재 이 백엔드는 공개 인터넷에 노출될 수 있으므로, 최소한 아래 3가지는 같이 켜는 것을 권장합니다.
+현재 이 백엔드는 공개 인터넷에 노출될 수 있으므로, 최소한 아래 4가지는 같이 켜는 것을 권장합니다.
 
 ### 1. Bearer token 인증
 
@@ -72,11 +48,6 @@ API_AUTH_ENABLED=true
 SCANNER_API_TOKEN=replace-with-a-long-random-token
 ```
 
-정책:
-
-- `/health`는 공개
-- `/api/v1/scans`는 `Authorization: Bearer <token>` 필수
-
 ### 2. CORS allowlist
 
 권장값:
@@ -85,13 +56,24 @@ SCANNER_API_TOKEN=replace-with-a-long-random-token
 ALLOWED_ORIGINS=https://your-frontend-domain.com
 ```
 
-여러 개 예시:
+### 3. Rate limiting
+
+권장값:
 
 ```env
-ALLOWED_ORIGINS=https://your-frontend-domain.com,https://staging.example.com
+RATE_LIMIT_ENABLED=true
+RATE_LIMIT_REQUESTS=10
+RATE_LIMIT_WINDOW_SECS=60
+RATE_LIMIT_TRUST_PROXY_HEADERS=true
 ```
 
-### 3. scanner backend 제한
+의미:
+
+- 클라이언트 식별 단위로
+- 60초 안에
+- 최대 10회 scan 요청 허용
+
+### 4. scanner backend 제한
 
 권장값:
 
@@ -99,32 +81,6 @@ ALLOWED_ORIGINS=https://your-frontend-domain.com,https://staging.example.com
 SCANNER_BACKEND=internal
 NUCLEI_ENABLED=false
 ```
-
-## 중요 코드 변경
-
-### `src/config.rs`
-
-현재 아래 정책을 env로 읽습니다.
-
-- `PORT`
-- `API_AUTH_ENABLED`
-- `SCANNER_API_TOKEN`
-- `ALLOWED_ORIGINS`
-
-### `src/security/auth.rs`
-
-역할:
-
-- Bearer token 검사
-- 잘못된 토큰이면 `401`
-
-### `src/app.rs`
-
-역할:
-
-- public router와 protected router 분리
-- protected router에 auth middleware 적용
-- CORS allowlist 구성
 
 ## Railway에 올릴 때 넣을 환경변수
 
@@ -139,48 +95,11 @@ SCANNER_USER_AGENT=TrustScopeScanner/0.1
 API_AUTH_ENABLED=true
 SCANNER_API_TOKEN=replace-with-a-long-random-token
 ALLOWED_ORIGINS=https://your-frontend-domain.com
+RATE_LIMIT_ENABLED=true
+RATE_LIMIT_REQUESTS=10
+RATE_LIMIT_WINDOW_SECS=60
+RATE_LIMIT_TRUST_PROXY_HEADERS=true
 ```
-
-굳이 넣지 않아도 되는 값:
-
-- `APP_PORT`
-  이유: Railway가 `PORT`를 주면 그 값을 우선 사용함
-
-## Railway 배포 순서
-
-### 1. 레포 푸시
-
-`trust-scope-backend`를 GitHub 등에 올립니다.
-
-### 2. Railway에서 새 프로젝트 생성
-
-- `New Project`
-- GitHub repo 연결
-- `trust-scope-backend` 선택
-
-### 3. 환경변수 설정
-
-아래를 먼저 넣습니다.
-
-```env
-APP_HOST=0.0.0.0
-SCANNER_BACKEND=internal
-NUCLEI_ENABLED=false
-REQUEST_TIMEOUT_SECS=10
-SCANNER_USER_AGENT=TrustScopeScanner/0.1
-API_AUTH_ENABLED=true
-SCANNER_API_TOKEN=replace-with-a-long-random-token
-ALLOWED_ORIGINS=https://your-frontend-domain.com
-```
-
-### 4. 배포 확인
-
-배포가 끝나면:
-
-- `/health`
-- `/api/v1/scans`
-
-를 확인합니다.
 
 ## 배포 후 검증 방법
 
@@ -188,15 +107,6 @@ ALLOWED_ORIGINS=https://your-frontend-domain.com
 
 ```bash
 curl https://YOUR-RAILWAY-DOMAIN/health
-```
-
-기대 결과:
-
-```json
-{
-  "service": "trust-scope-scanner",
-  "status": "ok"
-}
 ```
 
 ### 토큰 없이 요청하면 차단되는지 확인
@@ -220,19 +130,24 @@ curl -X POST https://YOUR-RAILWAY-DOMAIN/api/v1/scans \
   -d '{"url":"https://example.com"}'
 ```
 
-### 차단 정책 확인
+### rate limit 확인
+
+아래를 짧은 시간 안에 여러 번 호출합니다.
 
 ```bash
-curl -X POST https://YOUR-RAILWAY-DOMAIN/api/v1/scans \
-  -H 'Content-Type: application/json' \
-  -H 'Authorization: Bearer YOUR_TOKEN' \
-  -d '{"url":"http://localhost:3000"}'
+for i in {1..12}; do
+  curl -s -o /dev/null -w "%{http_code}\n" \
+    -X POST https://YOUR-RAILWAY-DOMAIN/api/v1/scans \
+    -H 'Content-Type: application/json' \
+    -H 'Authorization: Bearer YOUR_TOKEN' \
+    -d '{"url":"https://example.com"}'
+done
 ```
 
 기대 결과:
 
-- `400 Bad Request`
-- blocked hostname 또는 blocked address 관련 에러
+- 초반 몇 개는 `200`
+- 제한 초과 후 `429 Too Many Requests`
 
 ## 테스트와 검증
 
@@ -241,11 +156,10 @@ curl -X POST https://YOUR-RAILWAY-DOMAIN/api/v1/scans \
 - `PORT` 우선 사용 로직 테스트
 - access policy validation 테스트
 - bearer token parsing/validation 테스트
+- rate limit window/counter 테스트
 - CORS origin validation 테스트
 - 기존 scanner 및 validation 테스트
 
-즉 접근 제어는 문서만이 아니라 코드와 테스트까지 같이 반영된 상태입니다.
-
 ## 한 줄 결론
 
-Railway 첫 배포는 `internal` backend로 먼저 올리고, `Bearer token + CORS allowlist`를 켠 상태에서 `/health`와 `/api/v1/scans`를 검증하는 것이 가장 좋은 순서입니다.
+Railway 첫 배포는 `internal` backend로 먼저 올리고, `Bearer token + CORS allowlist + rate limiting`을 켠 상태에서 `/health`와 `/api/v1/scans`를 검증하는 것이 가장 좋은 순서입니다.
